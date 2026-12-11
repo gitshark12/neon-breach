@@ -1,0 +1,24 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#dde6f1;--mint:#6ef4e5;--dim:#a2acc0;--line:#343c57}
+body{margin:0;min-height:100vh;background:#080a13 radial-gradient(ellipse at 50% 20%,#22233b,transparent 66%);color:var(--ink);font:14px system-ui,sans-serif;display:grid;place-items:center;padding:20px}
+main{width:min(100%,1040px)}
+header,footer{display:flex;align-items:center;gap:12px;padding:12px 0;color:var(--dim);font:600 12px ui-monospace,monospace}
+header{justify-content:space-between;letter-spacing:.16em}header span{color:var(--mint)}
+footer{flex-wrap:wrap;justify-content:space-between}
+kbd{display:inline-block;padding:3px 5px;border:1px solid var(--line);margin-right:3px;color:#eff7ff}
+#stage{position:relative;border:1px solid #495271;background:#131328;box-shadow:0 20px 80px #03040a}
+canvas{width:100%;display:block;image-rendering:pixelated;aspect-ratio:16/9}
+#overlay{position:absolute;inset:0;display:grid;place-items:center;padding:clamp(12px,4vw,62px);overflow:auto;background:linear-gradient(90deg,#090c1aec,#101126bb 56%,#090c1a50)}
+#overlay:empty{display:none}
+.panel{width:100%;max-width:800px}
+h1,h2,p{margin:0 0 14px}h1{font:900 clamp(2.2rem,9vw,7rem)/.8 system-ui,sans-serif;letter-spacing:-.09em;color:#ebfff9;text-shadow:5px 5px #176361}h1 i{display:block;font-style:normal;color:var(--mint)}
+h2{font-size:clamp(1.1rem,4vw,2.8rem);letter-spacing:-.04em}
+.eyebrow{color:var(--mint);letter-spacing:.16em;font:700 12px ui-monospace,monospace;margin-bottom:16px}
+button{font:700 13px ui-monospace,monospace;color:var(--ink);background:#1a2036;border:1px solid #56627a;padding:9px 13px;cursor:pointer}
+button:hover,button:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.primary{background:var(--mint);color:#101424;border-color:var(--mint)}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.crew{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}
+.card{text-align:left;min-width:0;padding:8px;background:#171c2de8;border-top:3px solid var(--pilot);overflow-wrap:anywhere}
+.card strong{color:var(--pilot);font-size:16px;display:block;margin:4px 0}.card small{color:#c4cde4;display:block;margin-top:5px;line-height:1.4}.card canvas{width:48px;height:48px;max-width:100%;margin:auto}
+@media(max-width:650px){#stage:has(#overlay:not(:empty)){min-height:300px}#stage>canvas{position:relative}#overlay{background:#0a1020de}.crew{grid-template-columns:repeat(auto-fit,minmax(80px,1fr))}.card canvas{display:none}}

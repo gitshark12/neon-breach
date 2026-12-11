@@ -1,0 +1,843 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#080a13">
+<title>Neon Breach</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#dde6f1;--mint:#6ef4e5;--dim:#a2acc0;--line:#343c57}
+body{margin:0;min-height:100vh;background:#080a13 radial-gradient(ellipse at 50% 20%,#22233b,transparent 66%);color:var(--ink);font:14px system-ui,sans-serif;display:grid;place-items:center;padding:20px}
+main{width:min(100%,1040px)}
+header,footer{display:flex;align-items:center;gap:12px;padding:12px 0;color:var(--dim);font:600 12px ui-monospace,monospace}
+header{justify-content:space-between;letter-spacing:.16em}header span{color:var(--mint)}
+footer{flex-wrap:wrap;justify-content:space-between}
+kbd{display:inline-block;padding:3px 5px;border:1px solid var(--line);margin-right:3px;color:#eff7ff}
+#stage{position:relative;border:1px solid #495271;background:#131328;box-shadow:0 20px 80px #03040a}
+canvas{width:100%;display:block;image-rendering:pixelated;aspect-ratio:16/9}
+#overlay{position:absolute;inset:0;display:grid;place-items:center;padding:clamp(12px,4vw,62px);overflow:auto;background:linear-gradient(90deg,#090c1aec,#101126bb 56%,#090c1a50)}
+#overlay:empty{display:none}
+.panel{width:100%;max-width:800px}
+h1,h2,p{margin:0 0 14px}h1{font:900 clamp(2.2rem,9vw,7rem)/.8 system-ui,sans-serif;letter-spacing:-.09em;color:#ebfff9;text-shadow:5px 5px #176361}h1 i{display:block;font-style:normal;color:var(--mint)}
+h2{font-size:clamp(1.1rem,4vw,2.8rem);letter-spacing:-.04em}
+.eyebrow{color:var(--mint);letter-spacing:.16em;font:700 12px ui-monospace,monospace;margin-bottom:16px}
+button{font:700 13px ui-monospace,monospace;color:var(--ink);background:#1a2036;border:1px solid #56627a;padding:9px 13px;cursor:pointer}
+button:hover,button:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.primary{background:var(--mint);color:#101424;border-color:var(--mint)}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.crew{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}
+.card{text-align:left;min-width:0;padding:8px;background:#171c2de8;border-top:3px solid var(--pilot);overflow-wrap:anywhere}
+.card strong{color:var(--pilot);font-size:16px;display:block;margin:4px 0}.card small{color:#c4cde4;display:block;margin-top:5px;line-height:1.4}.card canvas{width:48px;height:48px;max-width:100%;margin:auto}
+@media(max-width:650px){#stage:has(#overlay:not(:empty)){min-height:300px}#stage>canvas{position:relative}#overlay{background:#0a1020de}.crew{grid-template-columns:repeat(auto-fit,minmax(80px,1fr))}.card canvas{display:none}}
+</style>
+</head>
+<body>
+<main>
+  <header><strong>NB<span> / </span>NEON BREACH</strong><button id="mute" aria-pressed="false">Audio on</button></header>
+  <section id="stage" aria-label="Neon Breach game">
+    <canvas id="screen" width="480" height="270" aria-label="Side-scrolling underground laboratory">Canvas is required to play Neon Breach.</canvas>
+    <div id="overlay"></div>
+  </section>
+  <footer aria-label="Keyboard controls"><span><kbd>A</kbd><kbd>D</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>J</kbd> Shoot</span><span><kbd>K</kbd> Melee</span><span><kbd>Esc</kbd> Pause</span><span><kbd>R</kbd> Retry</span><span><kbd>M</kbd> Audio</span></footer>
+  <noscript>Enable JavaScript to play Neon Breach.</noscript>
+</main>
+<script>
+'use strict';
+(() => {
+const modules = Object.create(null);
+modules["src/js/config.js"] = (()=>{
+const VERSION = '0.1.0';
+const WIDTH = 480;
+const HEIGHT = 270;
+const FLOOR = 224;
+const STEP = 1 / 60;
+const GRAVITY = 585;
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+return {VERSION,WIDTH,HEIGHT,FLOOR,STEP,GRAVITY,clamp};
+})();
+modules["src/js/characters.js"] = (()=>{
+const crew = [
+  { name:'Volt', role:'ASSAULT', weapon:'Pulse Carbine', color:'#4ff5ec', speed:119, hp:100, shot:13, blade:23, rate:.31, reach:36, bolt:360 },
+  { name:'Ronin', role:'CLOSE QUARTERS', weapon:'Arc Katana', color:'#fa608f', speed:128, hp:108, shot:9, blade:38, rate:.38, reach:57, bolt:290 },
+  { name:'Titan', role:'HEAVY', weapon:'Slug Cannon', color:'#ffc477', speed:105, hp:145, shot:21, blade:29, rate:.52, reach:39, bolt:320 },
+  { name:'Ghost', role:'RECON', weapon:'Needle SMG', color:'#aaff85', speed:142, hp:83, shot:8, blade:19, rate:.19, reach:34, bolt:420 },
+  { name:'Nova', role:'ENERGY', weapon:'Prism Lance', color:'#b39aff', speed:113, hp:92, shot:26, blade:16, rate:.55, reach:33, bolt:510 }
+];
+
+return {crew};
+})();
+modules["src/js/level.js"] = (()=>{
+const { FLOOR } = modules["src/js/config.js"];
+
+const ARENA = 24800;
+const END = ARENA + 448;
+const CHECKPOINT = 12500;
+const sectors = [
+  { x:0, name:'Laboratory entrance', short:'ENTRANCE', color:'#56eadf', message:'A / D or arrows to run   ·   SPACE to jump' },
+  { x:6200, name:'Containment chambers', short:'CONTAINMENT', color:'#77b3ff', message:'Jump energized panels · use the maintenance ledges' },
+  { x:CHECKPOINT, name:'Research wing', short:'RESEARCH', color:'#dd8bfa', message:'Checkpoint online · J to shoot · K for melee' },
+  { x:ARENA, name:'Reactor core', short:'REACTOR', color:'#ff947a', message:'Overseer X-01 · jump the shockwave · move off marked tiles' }
+];
+const sectorAt = x => sectors.findLast(s => x >= s.x) || sectors[0];
+
+function layout() {
+  const platforms = [], hazards = [], spawns = [], pickups = [], gates = [];
+  for (let room=0; room<40; room++) {
+    const x=room*620;
+    if (room >= 2) spawns.push({ x:x+413+room%4*12, type:['Sentinel','Stalker','Wraith'][room%3] });
+    if (room >= 10 && room%10 !== 0) {
+      const width = 45 + room%4*10;
+      hazards.push({ x:x+104, y:FLOOR-6, w:width, h:6 });
+      platforms.push({ x:x+92, y:FLOOR-39-room%3*5, w:width+30, h:6 });
+    }
+    if (room >= 5 && room%3 === 1)
+      spawns.push({ x:x+190, type:room%2 ? 'Stalker' : 'Wraith' });
+    if (room%3 === 2) pickups.push({ x:x+550, y:FLOOR-15, w:12,h:12, used:false });
+    if ([4,8,13,17,23,27,31,35,39].includes(room)) {
+      const group = [spawns.at(-1)];
+      if (room>=23 && spawns.at(-2).x>x) group.push(spawns.at(-2));
+      gates.push({ x:x+599, group });
+    }
+  }
+  spawns.unshift({ x:610, type:'Sentinel' });
+  pickups.push({x:ARENA+42,y:FLOOR-15,w:12,h:12,used:false});
+  return { platforms, hazards, spawns, pickups, gates };
+}
+
+return {ARENA,END,CHECKPOINT,sectors,sectorAt,layout};
+})();
+modules["src/js/physics.js"] = (()=>{
+const { FLOOR, GRAVITY, clamp } = modules["src/js/config.js"];
+
+const overlap = (a,b) => a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y;
+
+// Platforms are one-way. Compare old and new feet to catch crossings.
+function move(body, dt, platforms, left, right) {
+  body.x = clamp(body.x + body.vx * dt, left, right - body.w);
+  const feet = body.y + body.h;
+  body.vy += GRAVITY * dt;
+  body.y += body.vy * dt;
+  body.grounded = false;
+  let surface = FLOOR;
+  if (body.vy >= 0) {
+    for (const ledge of platforms) {
+      if (feet <= ledge.y + .1 && body.x + body.w > ledge.x && body.x < ledge.x + ledge.w)
+        surface = Math.min(surface, ledge.y);
+    }
+    if (body.y + body.h >= surface) {
+      body.y = surface - body.h;
+      body.vy = 0;
+      body.grounded = true;
+    }
+  }
+}
+
+return {overlap,move};
+})();
+modules["src/js/player.js"] = (()=>{
+const { FLOOR } = modules["src/js/config.js"];
+const { move, overlap } = modules["src/js/physics.js"];
+
+function pilot(spec,x) {
+  return { spec,x,y:FLOOR-28,w:15,h:28,vx:0,vy:0,hp:spec.hp,face:1,grounded:true,iFrames:0,
+    jumpBuffer:0,coyote:0,shotTime:0,bladeTime:0,poseTime:0,pose:'idle',push:0 };
+}
+
+function hitPlayer(world, damage, source) {
+  const p=world.player;
+  if (p.iFrames || p.hp<=0) return;
+  p.hp=Math.max(0,p.hp-damage);
+  p.push=p.x<source ? -115 : 115;
+  p.vy=-126;
+  p.iFrames=.85;
+  p.pose='hurt';
+  p.poseTime=.3;
+  world.sound('hurt');
+}
+
+function updatePilot(world, input, dt, left, right) {
+  const p=world.player;
+  for (const timer of ['iFrames','shotTime','bladeTime','poseTime','jumpBuffer','coyote'])
+    p[timer]=Math.max(0,p[timer]-dt);
+  const direction=Number(input.right || false)-Number(input.left || false);
+  if (direction) p.face=direction;
+  p.push *= .86;
+  p.vx=direction*p.spec.speed+p.push;
+  if (p.grounded) p.coyote=.09;
+  if (input.jump) p.jumpBuffer=.12;
+  if (p.jumpBuffer && p.coyote) {
+    p.vy=-270;
+    p.jumpBuffer=p.coyote=0;
+    world.sound('jump');
+  }
+  move(p,dt,world.level.platforms,left,right);
+  if (input.fire && !p.shotTime) {
+    p.shotTime=p.spec.rate;
+    p.pose='shoot';
+    p.poseTime=.14;
+    const length=p.spec.name==='Nova'?13:p.spec.name==='Titan'?9:5;
+    world.shots.push({ x:p.x+(p.face>0?p.w+1:-length-1), y:p.y+12, w:length,h:p.spec.name==='Titan'?5:3,
+      vx:p.face*p.spec.bolt,vy:0,ttl:1.35,damage:p.spec.shot,friendly:true,color:p.spec.color });
+    world.sound('shoot');
+  }
+  if (input.melee && !p.bladeTime) {
+    p.bladeTime=.42;
+    p.pose='melee';
+    p.poseTime=.2;
+    const swing={ x:p.face>0?p.x+p.w-4:p.x-p.spec.reach+4, y:p.y-9, w:p.spec.reach,h:39 };
+    for (const target of world.targets()) {
+      if (overlap(swing,target)) world.damage(target,p.spec.blade);
+    }
+    world.sound('melee');
+  }
+  if (!p.poseTime) p.pose=!p.grounded?'jump':direction?'run':'idle';
+}
+
+return {pilot,hitPlayer,updatePilot};
+})();
+modules["src/js/enemies.js"] = (()=>{
+const { FLOOR } = modules["src/js/config.js"];
+const { hitPlayer } = modules["src/js/player.js"];
+
+const models = {
+  Sentinel: { w:22,h:28,hp:39,color:'#ffae63' },
+  Stalker: { w:21,h:23,hp:29,color:'#fb5a89' },
+  Wraith: { w:25,h:15,hp:28,color:'#bba2ff' }
+};
+function spawnEnemy(spawn) {
+  const model=models[spawn.type];
+  return { ...spawn,...model,home:spawn.x,y:FLOOR-model.h,
+    hp:model.hp,dead:false,clock:0,cooldown:.7,face:-1,flash:0 };
+}
+function hostileShot(world, x,y,vx,vy,damage,color,w=6,h=5) {
+  world.shots.push({x,y,vx,vy,damage,color,w,h,ttl:3.2,friendly:false});
+}
+function updateEnemy(world,e,dt) {
+  const p=world.player, distance=p.x-e.x;
+  if (Math.abs(distance)>380) return;
+  e.clock+=dt;
+  e.flash=Math.max(0,e.flash-dt);
+  e.cooldown-=dt;
+  e.face=Math.sign(distance)||1;
+  if (e.type==='Sentinel') {
+    e.x=e.home+Math.sin(e.clock*1.5)*23;
+    if (Math.abs(distance)<205 && e.cooldown<=0) {
+      hostileShot(world,e.x+e.w/2,e.y+13,e.face*154,0,10,e.color);
+      e.cooldown=1.55;
+    }
+  } else if (e.type==='Stalker') {
+    if (Math.abs(distance)<138 && Math.abs(distance)>13) e.x+=e.face*64*dt;
+    if (Math.abs(distance)<24 && Math.abs(p.y+8-e.y)<23 && e.cooldown<=0) {
+      hitPlayer(world,13,e.x);
+      e.cooldown=.9;
+    }
+  } else {
+    e.x=e.home+Math.sin(e.clock*2)*32;
+    e.y=FLOOR-42+Math.sin(e.clock*3)*14;
+    if (Math.abs(distance)<155 && e.cooldown<=0) {
+      hostileShot(world,e.x+e.w/2,e.y+e.h,Math.max(-100,Math.min(100,distance*1.8)),108,9,e.color);
+      e.cooldown=1.65;
+    }
+  }
+}
+
+return {spawnEnemy,hostileShot,updateEnemy};
+})();
+modules["src/js/boss.js"] = (()=>{
+const { FLOOR } = modules["src/js/config.js"];
+const { ARENA } = modules["src/js/level.js"];
+const { hostileShot } = modules["src/js/enemies.js"];
+const { hitPlayer } = modules["src/js/player.js"];
+
+const bossSpawn = () => ({ boss:true,x:ARENA+344,y:FLOOR-59,w:61,h:59,hp:580,maxHp:580,
+  active:false,dead:false,phase:1,clock:0,cycle:0,warning:null,flash:0,color:'#ff756d' });
+
+function updateBoss(world, dt) {
+  const b=world.boss, p=world.player;
+  if (!b.active || b.dead) return;
+  b.flash=Math.max(0,b.flash-dt);
+  if (b.phase===1 && b.hp<=b.maxHp/2) {
+    b.phase=2;
+    b.clock=0;
+    b.warning=null;
+    world.sound('phase');
+  }
+  b.clock+=dt;
+  if (b.clock>=.55 && b.clock<1.35 && !b.warning) {
+    const beam=b.phase===2 && b.cycle%2===0;
+    b.warning={ beam, x:p.x+p.w/2-22 };
+  }
+  if (b.clock>=1.35 && b.warning) {
+    if (b.warning.beam) {
+      world.beam={x:b.warning.x,time:.3};
+    } else {
+      hostileShot(world,b.x-11,FLOOR-11,-(b.phase===2?226:155),0,15,b.color,12,11);
+      if (b.phase===2) hostileShot(world,b.x-9,b.y+14,-181,38,13,'#ed93ff',9,5);
+    }
+    b.warning=null;
+    world.sound('pulse');
+  }
+  if (b.clock>=(b.phase===2?2.12:2.72)) {
+    b.clock=0;
+    b.cycle++;
+  }
+  if (world.beam) {
+    if (p.x+p.w>world.beam.x && p.x<world.beam.x+44) hitPlayer(world,19,world.beam.x+22);
+    world.beam.time-=dt;
+    if (world.beam.time<=0) world.beam=null;
+  }
+}
+
+return {bossSpawn,updateBoss};
+})();
+modules["src/js/game.js"] = (()=>{
+const { WIDTH, clamp } = modules["src/js/config.js"];
+const { bossSpawn, updateBoss } = modules["src/js/boss.js"];
+const { spawnEnemy, updateEnemy } = modules["src/js/enemies.js"];
+const { ARENA, END, CHECKPOINT, layout } = modules["src/js/level.js"];
+const { overlap } = modules["src/js/physics.js"];
+const { hitPlayer, pilot, updatePilot } = modules["src/js/player.js"];
+
+class Game {
+  constructor(spec, sound=()=>{}) {
+    this.spec=spec;
+    this.sound=sound;
+    this.checkpoint=false;
+    this.savedScore=0;
+    this.elapsed=0;
+    this.reset();
+  }
+  reset(retry=false) {
+    if (!retry) {
+      this.checkpoint=false;
+      this.savedScore=0;
+      this.elapsed=0;
+    }
+    this.level=layout();
+    this.enemies=this.level.spawns.map(spawn=>{
+      const enemy=spawnEnemy(spawn);
+      spawn.enemy=enemy;
+      return enemy;
+    });
+    this.boss=bossSpawn();
+    this.player=pilot(this.spec,this.checkpoint?CHECKPOINT+10:36);
+    this.shots=[];
+    this.particles=[];
+    this.beam=null;
+    this.score=this.savedScore;
+    this.camera=clamp(this.player.x-145,0,END-WIDTH);
+    this.state='playing';
+    this.notice=retry && this.checkpoint ? 2.7 : 0;
+    this.death=0;
+  }
+  targets() {
+    return this.boss.active ? [this.boss] : this.enemies.filter(e=>!e.dead);
+  }
+  damage(target, power) {
+    if (target.dead) return;
+    target.hp=Math.max(0,target.hp-power);
+    target.flash=.1;
+    if (target.hp) return;
+    target.dead=true;
+    this.score+=target.boss?1500:100;
+    for (let i=0;i<18;i++) {
+      const angle=i*2.39996;
+      this.particles.push({x:target.x+target.w/2,y:target.y+target.h/2,vx:Math.cos(angle)*(25+i*5),
+        vy:Math.sin(angle)*(25+i*5),ttl:.3+i*.02,color:target.color});
+    }
+    this.sound('break');
+    if (target.boss) {
+      this.state='victory';
+      this.sound('victory');
+    }
+  }
+  update(input,dt) {
+    if (this.state==='dying') {
+      this.death+=dt;
+      if (this.death>.55) this.state='gameover';
+    }
+    if (this.state!=='playing') return;
+    this.elapsed+=dt;
+    this.notice=Math.max(0,this.notice-dt);
+    const p=this.player, b=this.boss;
+    const gate=this.level.gates.find(g=>g.x>p.x && g.group.some(s=>!s.enemy.dead));
+    const limit=b.active?b.x+1:Math.min(gate?.x??END,END);
+    updatePilot(this,input,dt,b.active?ARENA:0,limit);
+    if (p.x>=CHECKPOINT && !this.checkpoint) {
+      this.checkpoint=true;
+      this.savedScore=this.score;
+      p.hp=p.spec.hp;
+      this.notice=2.7;
+      this.sound('pickup');
+    }
+    if (p.x>=ARENA && !b.active) {
+      b.active=true;
+      this.shots=[];
+      this.sound('phase');
+    }
+    for (const hazard of this.level.hazards) {
+      if (overlap(p,hazard)) hitPlayer(this,12,hazard.x+hazard.w/2);
+    }
+    for (const item of this.level.pickups) {
+      if (!item.used && p.hp<p.spec.hp && overlap(p,item)) {
+        p.hp=Math.min(p.spec.hp,p.hp+30);
+        item.used=true;
+        this.score+=25;
+        this.sound('pickup');
+      }
+    }
+    for (const enemy of this.enemies) {
+      if (enemy.dead || b.active) continue;
+      updateEnemy(this,enemy,dt);
+      if (overlap(p,enemy)) hitPlayer(this,10,enemy.x);
+    }
+    updateBoss(this,dt);
+    for (const shot of this.shots) {
+      shot.x+=shot.vx*dt;
+      shot.y+=shot.vy*dt;
+      shot.ttl-=dt;
+      if (shot.ttl<=0 || shot.y>=224) { shot.ttl=0; continue; }
+      if (shot.friendly) {
+        const target=this.targets().find(e=>!e.dead && overlap(e,shot));
+        if (target) { this.damage(target,shot.damage); shot.ttl=0; }
+      } else if (overlap(p,shot)) {
+        hitPlayer(this,shot.damage,shot.x);
+        shot.ttl=0;
+      }
+    }
+    this.shots=this.shots.filter(s=>s.ttl>0);
+    for (const bit of this.particles) {
+      bit.ttl-=dt;
+      bit.x+=bit.vx*dt;
+      bit.y+=bit.vy*dt;
+      bit.vy+=150*dt;
+    }
+    this.particles=this.particles.filter(bit=>bit.ttl>0);
+    if (p.hp<=0 && this.state==='playing') this.state='dying';
+    this.camera=clamp(b.active?END-WIDTH:p.x-145,0,END-WIDTH);
+  }
+}
+
+return {Game};
+})();
+modules["src/assets/audio/sequence.js"] = (()=>{
+const lead = [69,0,72,76,67,0,74,76,65,0,72,77,64,0,71,74];
+const bass = [45,45,43,43,41,41,40,40];
+const effects = {
+  jump:[49,64,74],shoot:[78,58],melee:[42,56,33],hurt:[56,48,39],
+  break:[64,52,40,26],pickup:[66,73,81],phase:[35,40,47],pulse:[38,26],victory:[64,68,71,76,83]
+};
+
+return {lead,bass,effects};
+})();
+modules["src/js/audio.js"] = (()=>{
+const { lead, bass, effects } = modules["src/assets/audio/sequence.js"];
+
+class Sound {
+  constructor(getContext=()=>new (globalThis.AudioContext || globalThis.webkitAudioContext)()) {
+    this.getContext=getContext;
+    this.muted=false;
+    this.index=0;
+    this.next=0;
+  }
+  async unlock() {
+    try {
+      if(!this.ctx) {
+        this.ctx=this.getContext();
+        this.mix=this.ctx.createGain();
+        this.mix.gain.value=this.muted?0:.3;
+        this.mix.connect(this.ctx.destination);
+      }
+      if(this.ctx.state==='suspended') await this.ctx.resume();
+    } catch { this.failed=true; }
+  }
+  toggle() {
+    this.muted=!this.muted;
+    if(this.mix) this.mix.gain.value=this.muted?0:.3;
+    return this.muted;
+  }
+  tone(note,time,duration,type,volume) {
+    const osc=this.ctx.createOscillator(), gain=this.ctx.createGain();
+    osc.type=type;
+    osc.frequency.value=440*2**((note-69)/12);
+    gain.gain.setValueAtTime(volume,time);
+    gain.gain.exponentialRampToValueAtTime(.001,time+duration);
+    osc.connect(gain);
+    gain.connect(this.mix);
+    osc.start(time);
+    osc.stop(time+duration+.01);
+  }
+  ready() { return !this.failed && !this.muted && this.ctx?.state==='running'; }
+  play(name) {
+    if(!this.ready() || !effects[name]) return;
+    const gap=name==='victory'?.14:.041;
+    effects[name].forEach((n,i)=>this.tone(n,this.ctx.currentTime+i*gap,gap+.05,'square',.12));
+  }
+  tick() {
+    if(!this.ready()) return;
+    const now=this.ctx.currentTime;
+    if(this.next<now) this.next=now+.025;
+    while(this.next<now+.09) {
+      const note=lead[this.index%lead.length];
+      if(note) this.tone(note,this.next,.13,'square',.034);
+      if(this.index%2===0) this.tone(bass[(this.index>>1)%bass.length],this.next,.22,'triangle',.13);
+      this.index++;
+      this.next+=.17;
+    }
+  }
+}
+
+return {Sound};
+})();
+modules["src/assets/backgrounds/lab.js"] = (()=>{
+const { WIDTH, FLOOR } = modules["src/js/config.js"];
+
+const fract = n => n - Math.floor(n);
+function noise(n) { return fract(Math.sin(n*127.1+17.7)*43758.545); }
+
+function lab(c,camera,t,sector) {
+  const box=(color,x,y,w,h)=>{c.fillStyle=color;c.fillRect(Math.round(x),y,w,h);};
+  box('#121326',0,0,WIDTH,270);
+  box('#191a32',0,36,WIDTH,153);
+  box('#202038',0,64,WIDTH,91);
+  for (let i=Math.floor(camera*.19/56);i<Math.floor(camera*.19/56)+11;i++) {
+    const x=i*56-camera*.19, n=noise(i);
+    box('#252742',x,80+n*45|0,40,110);
+    box('#171a32',x+14,88+n*45|0,17,91);
+    for (let k=0;k<7;k++) box(k%3?'#34304d':'#565074',x+7,123+k*7,3,2);
+  }
+  for (let i=Math.floor(camera*.55/120);i<Math.floor(camera*.55/120)+6;i++) {
+    const x=i*120-camera*.55;
+    box('#121728',x,49,14,156);
+    box('#313751',x+3,55,3,148);
+    box('#252e48',x+22,92,78,101);
+    box('#161c31',x+26,97,69,89);
+    box('#1d354c',x+33,103,56,73);
+    box('#293f58',x+36,107,2,62);
+    if (sector.short==='CONTAINMENT' || sector.short==='REACTOR') {
+      box('#182439',x+50,113,20,53);
+      box(sector.color,x+56,124,7,22);
+      box('#79aab5',x+60,119,2,37);
+      for (let j=0;j<4;j++) box('#7595a7',x+42+j*13,105+(j*13+t*11)%63|0,2,2);
+    } else {
+      box('#394260',x+43,119,35,37);
+      box('#1b2338',x+46,123,29,25);
+      for (let j=0;j<5;j++) box(j%2?'#395b6c':'#587483',x+48,126+j*4,8+j*3,1);
+    }
+    box('#667387',x+38,181,50,3);
+    box(sector.color,x+55,184,16,1);
+  }
+  for (let i=Math.floor(camera/96);i<Math.floor(camera/96)+7;i++) {
+    const x=i*96-camera;
+    box('#0a1021',x,38,96,9);box('#303750',x+1,40,94,2);
+    box('#34445e',x+13,47,64,6);
+    box(sector.color,x+20,50,49,(i+Math.floor(t*3))%17===0?1:2);
+    box('#17223a',x,202,92,22);box('#2d3650',x,206,94,2);
+    box('#0a1326',x+6,213,18,9);box('#0a1326',x+70,213,18,9);
+    box('#343b53',x,FLOOR,95,5);box('#242b40',x,229,95,15);box('#171b2e',x,245,95,25);
+    box('#4c5670',x+2,225,3,2);box('#4c5670',x+90,225,3,2);
+    for(let j=0;j<9;j++) box('#252c42',x+8+j*9,248+j%3*3,5,1);
+    box('#41546d',x+20,239,44,2);box(sector.color,x+65,239,7,2);
+  }
+}
+
+return {lab};
+})();
+modules["src/assets/sprites/pixels.js"] = (()=>{
+// Pixel glyphs and articulated suits authored for Neon Breach.
+const emblems = [
+  ['00111100','01122110','11122211','11221111','11122211','01122110','00111100'],
+  ['10000001','11000011','01100110','00122100','00122100','01111110','00111100'],
+  ['11111111','11111111','11222211','11111111','11111111','01111110','00111100'],
+  ['00111100','01111110','11222211','12222221','01111110','00111100','00011000'],
+  ['00011000','00111100','01222210','12222221','01111110','00111100','00011000']
+];
+function suit(ctx,p,id,time) {
+  const x=Math.round(p.x+p.w/2), y=Math.round(p.y);
+  const stride=p.pose==='run'?Math.round(Math.sin(time*23)*4):p.pose==='jump'?3:0;
+  const armor=p.spec.color;
+  ctx.save();
+  ctx.translate(x,y+(p.pose==='idle'?Math.floor(time*3)%2:0));
+  ctx.scale(p.face||1,1);
+  if (p.pose==='death') { ctx.translate(0,25); ctx.rotate(Math.PI/2); ctx.translate(0,-25); }
+  if (p.iFrames && Math.floor(time*24)%2) ctx.globalAlpha=.52;
+  const rect=(color,a,b,w,h)=>{ctx.fillStyle=color;ctx.fillRect(a,b,w,h);};
+  const heavy=id===2?2:0;
+  rect('#090d18',-9-heavy,7,17+heavy*2,15);
+  rect('#202b49',-6,17,13,8);
+  rect('#455371',-6-stride,22,5,6);
+  rect('#778da7',2+stride,21,5,7);
+  rect(armor,-7-stride,27,7,2);
+  rect(armor,1+stride,27,7,2);
+  rect(armor,-7-heavy,8,13+heavy*2,7);
+  rect('#a9b8ca',-4,9,7,2);
+  rect('#23324c',-4,12,8,7);
+  rect(armor,0,14,4,3);
+  rect('#0e1423',-9-heavy,10,4,10);
+  rect('#56728c',5,11,5,6);
+  rect('#111929',8,11,8+id,5);
+  rect(armor,11,12,5+id,2);
+  if (p.pose==='shoot') {
+    rect('#fff6d2',18+id,11,8,3);
+    rect(armor,20+id,9,4,7);
+  }
+  if (p.pose==='melee') {
+    rect(armor,9,4,p.spec.reach*.65,2);
+    rect('#effffb',13,1,p.spec.reach*.5,2);
+    rect(armor,18,18,p.spec.reach*.28,2);
+  }
+  emblems[id].forEach((row,dy)=>[...row].forEach((dot,dx)=>{
+    if (dot!=='0') rect(dot==='2'?'#e6fffa':armor,dx-4,dy-1,1,1);
+  }));
+  if (p.pose==='hurt') rect('#fff',-3,9,6,4);
+  ctx.restore();
+}
+
+return {emblems,suit};
+})();
+modules["src/js/render.js"] = (()=>{
+const { WIDTH, HEIGHT, FLOOR, clamp } = modules["src/js/config.js"];
+const { ARENA, END, CHECKPOINT, sectorAt, sectors } = modules["src/js/level.js"];
+const { crew } = modules["src/js/characters.js"];
+const { lab } = modules["src/assets/backgrounds/lab.js"];
+const { suit } = modules["src/assets/sprites/pixels.js"];
+
+function robot(c,o,t) {
+  const x=Math.round(o.x),y=Math.round(o.y);
+  const draw=(color,a,b,w,h)=>{c.fillStyle=color;c.fillRect(x+a,y+b,w,h);};
+  const light=o.flash?'#fff8f1':o.color;
+  if(o.type==='Wraith') {
+    draw('#1b1932',0,4,26,9); draw('#575777',4,1,17,9);
+    draw(light,6,4,13,3); draw('#f2eeff',11,4,4,3);
+    draw(light,2,12,4,Math.floor(t*16)%4+1);draw(light,20,12,4,3);
+  } else if(o.type==='Stalker') {
+    draw('#191529',1,8,20,13);draw('#753950',4,4,13,13);
+    draw(light,1,7,7,3);draw(light,14,9,6,2);
+    draw('#bc7591',3,16+Math.floor(t*12)%3,6,7);draw('#763a56',14,16,6,7);
+    draw('#ff90b8',8,3,7,4);draw('#2b2035',8,7,4,2);
+  } else if(o.boss) {
+    draw('#070c18',0,8,61,51);draw('#4d3c58',10,6,42,45);
+    draw('#87758a',21,0,23,15);draw(light,24,5,17,4);
+    draw('#a46373',2,15,19,24);draw('#a46373',42,15,19,24);
+    draw('#f2a4a6',4,15,15,3);draw('#f2a4a6',44,15,15,3);
+    draw('#2c2244',20,23,25,20);draw(light,25,26,14,14);draw('#fff7d4',29,30,6,6);
+    draw('#665a79',6,45,15,14);draw('#665a79',44,45,13,14);
+    if(o.phase===2) {draw('#d992ff',16,0,3,9);draw('#d992ff',48,0,3,9);}
+  } else {
+    draw('#201e2d',2,3,18,24);draw('#686176',4,1,15,16);
+    draw('#302942',6,7,13,13);draw(light,4,5,12,3);
+    draw('#94828b',0,11,9,5);draw('#322b41',0,17,9,4);
+    draw('#514e62',1,22,8,6);draw('#726477',13,20,7,8);
+  }
+}
+function render(c,g,t,menu) {
+  c.imageSmoothingEnabled=false;
+  const camera=menu?t*12:g.camera;
+  const sector=sectorAt(g.player.x);
+  lab(c,camera,t,sector);
+  if(menu) {
+    suit(c,{...g.player,x:342,y:FLOOR-57,w:15,pose:'idle'},0,t);
+    suit(c,{...g.player,x:376,y:FLOOR-57,w:15,pose:'idle',spec:crew[1]},1,t);
+    return;
+  }
+  const rect=(color,x,y,w,h)=>{c.fillStyle=color;c.fillRect(Math.round(x),Math.round(y),w,h);};
+  const label=(value,x,y,color='#efffff')=>{c.fillStyle=color;c.font='8px monospace';c.fillText(value,x,y);};
+  const visible=o=>o.x+(o.w??40)>=camera && o.x<camera+WIDTH;
+  c.save();c.translate(-Math.round(camera),0);
+  for(const o of g.level.platforms.filter(visible)) {
+    rect('#57667e',o.x,o.y,o.w,5);rect(sector.color,o.x+3,o.y,o.w-6,1);
+    rect('#272c45',o.x+8,o.y+5,o.w-16,4);
+  }
+  for(const h of g.level.hazards.filter(visible)) {
+    rect('#6b334e',h.x,h.y,h.w,h.h);
+    for(let x=0;x<h.w-4;x+=7) rect('#ff8c7b',h.x+x+2,h.y-((x+Math.floor(t*40))%5),3,5);
+  }
+  for(const gate of g.level.gates.filter(visible)) {
+    if(gate.group.every(s=>s.enemy.dead)) continue;
+    rect('#321528',gate.x-2,75,5,FLOOR-75);
+    for(let y=76;y<FLOOR;y+=8) rect('#ff7687',gate.x,y+Math.floor(t*20)%5,2,3);
+    label('SECURITY LOCK',gate.x-67,85,'#ffa0a8');
+  }
+  for(const item of g.level.pickups.filter(visible)) {
+    if(item.used) continue;
+    const y=item.y+Math.round(Math.sin(t*5)*3);
+    rect('#184145',item.x,y,12,12);rect('#6ef4e5',item.x+5,y+2,2,8);rect('#6ef4e5',item.x+2,y+5,8,2);
+  }
+  if(visible({x:CHECKPOINT,w:24})) {
+    rect('#28374b',CHECKPOINT,FLOOR-35,15,35);rect(g.checkpoint?'#80ffc1':'#e9a872',CHECKPOINT+4,FLOOR-30,7,12);
+  }
+  for(const s of sectors.filter(visible)) label(s.short,s.x+19,70,s.color);
+  for(const e of g.enemies.filter(visible)) if(!e.dead && !g.boss.active) robot(c,e,t);
+  if(g.boss.active && !g.boss.dead) robot(c,g.boss,t);
+  if(g.boss.warning?.beam) {
+    const x=g.boss.warning.x;
+    c.globalAlpha=.25+Math.sin(t*25)**2*.3;rect('#ec629d',x,45,44,179);c.globalAlpha=1;
+    label('MOVE',x+11,211,'#fff0c7');
+  } else if(g.boss.warning) {
+    for(let x=ARENA;x<g.boss.x;x+=13) rect('#ffaa81',x,FLOOR-4,6,2);
+    label('SHOCKWAVE',g.boss.x-66,FLOOR-9,'#ffc99e');
+  }
+  if(g.beam) {rect('#f365ad',g.beam.x,44,44,180);rect('#fff2cb',g.beam.x+17,44,10,180);}
+  for(const s of g.shots.filter(visible)) {rect(s.color,s.x,s.y,s.w,s.h);rect('#fff2dc',s.x+1,s.y+1,Math.max(1,s.w-2),1);}
+  for(const bit of g.particles) rect(bit.color,bit.x,bit.y,2,2);
+  suit(c,g.state==='dying'?{...g.player,pose:'death'}:g.player,crew.indexOf(g.spec),t);
+  c.restore();
+
+  rect('#090e1d',0,0,WIDTH,37);rect('#0a1020',0,HEIGHT-24,WIDTH,24);
+  label(g.spec.name.toUpperCase(),13,12,g.spec.color);
+  rect('#303b54',13,17,117,6);rect(g.spec.color,13,17,117*g.player.hp/g.spec.hp,6);
+  label(String(g.player.hp)+' / '+g.spec.hp,134,23);
+  label('SCORE '+String(g.score).padStart(5,'0'),211,14);
+  label(sector.short,369,14,sector.color);
+  rect('#344057',369,20,97,3);rect(sector.color,369,20,97*clamp(g.player.x/END,0,1),3);
+  if(g.boss.active) {
+    label('OVERSEER X-01 / PHASE '+g.boss.phase,153,33,g.boss.color);
+    rect('#573049',284,28,78,4);rect(g.boss.color,284,28,78*g.boss.hp/g.boss.maxHp,4);
+  }
+  label(g.notice?'CHECKPOINT SAVED':sector.message,13,261,g.notice?'#91ffc4':'#aebad0');
+}
+
+return {render};
+})();
+modules["src/js/ui.js"] = (()=>{
+const { VERSION } = modules["src/js/config.js"];
+const { crew } = modules["src/js/characters.js"];
+const { suit } = modules["src/assets/sprites/pixels.js"];
+
+const page = (title, copy, actions) => '<div class="panel"><h2>'+title+'</h2><p>'+copy+
+  '</p><div class="actions">'+actions+'</div></div>';
+const button = (action,text,primary=false) => '<button '+(primary?'class="primary" ':'')+
+  'data-action="'+action+'">'+text+'</button>';
+
+function drawMenu(overlay,mode,game) {
+  if(mode==='playing' || mode==='dying') { overlay.replaceChildren(); return; }
+  if(mode==='title') {
+    overlay.innerHTML='<div class="panel"><p class="eyebrow">UNDERGROUND LABORATORY / v'+VERSION+
+      '</p><h1>NEON <i>BREACH</i></h1><p>Get inside. Shut down Overseer X-01.</p><div class="actions">'+
+      button('select','Choose pilot',true)+button('controls','Controls')+'</div></div>';
+  } else if(mode==='select') {
+    overlay.innerHTML='<div class="panel"><h2>Choose your pilot</h2><div class="crew">'+crew.map((spec,i)=>
+      '<button class="card" data-action="pilot-'+i+'" style="--pilot:'+spec.color+'">'+
+      '<canvas width="40" height="40" aria-hidden="true"></canvas><strong>'+spec.name+'</strong><small>'+spec.role+
+      '</small><small>'+spec.weapon+'</small><small>HP '+spec.hp+' · SPD '+spec.speed+
+      '<br>SHOT '+spec.shot+' · BLADE '+spec.blade+'</small></button>').join('')+
+      '</div><div class="actions">'+button('title','Back')+'</div></div>';
+    overlay.querySelectorAll('canvas').forEach((canvas,i)=>
+      suit(canvas.getContext('2d'),{x:9,y:7,w:15,spec:crew[i],face:1,pose:'idle'},i,0));
+  } else if(mode==='controls') {
+    overlay.innerHTML=page('Keyboard controls','A / D or ← / → to run. Space jumps. Hold J to fire or K to swing. Esc pauses, R retries and M toggles audio. Jump and shoot airborne drones.',
+      button('title','Back',true));
+  } else if(mode==='paused') {
+    overlay.innerHTML=page('Paused','Resume the breach or restart your attempt.',
+      button('resume','Resume',true)+button('retry','Retry')+button('select','Change pilot')+button('title','Main menu'));
+  } else if(mode==='gameover') {
+    overlay.innerHTML=page('Signal lost',game.checkpoint?'Your last checkpoint is available.':'Retry from the laboratory entrance.',
+      button('retry',game.checkpoint?'Retry checkpoint':'Retry level',true)+button('select','Change pilot')+button('title','Main menu'));
+  } else if(mode==='victory') {
+    const sec=Math.floor(game.elapsed);
+    overlay.innerHTML=page('Breach complete','Overseer X-01 disabled · '+game.spec.name+' · '+game.score+' points · '+
+      Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0'),button('new','Play again',true)+button('select','Change pilot')+button('title','Main menu'));
+  }
+  overlay.querySelector('button')?.focus({preventScroll:true});
+}
+
+return {drawMenu};
+})();
+modules["src/js/main.js"] = (()=>{
+const { STEP } = modules["src/js/config.js"];
+const { crew } = modules["src/js/characters.js"];
+const { Game } = modules["src/js/game.js"];
+const { Sound } = modules["src/js/audio.js"];
+const { render } = modules["src/js/render.js"];
+const { drawMenu } = modules["src/js/ui.js"];
+
+const canvas=document.querySelector('#screen'), overlay=document.querySelector('#overlay');
+const ctx=canvas.getContext('2d',{alpha:false});
+if(ctx) boot();
+else overlay.textContent='This browser could not initialize Canvas 2D.';
+
+function boot() {
+  const sound=new Sound(), mute=document.querySelector('#mute'), keys=new Set();
+  const gameplayKeys=new Set(['KeyA','KeyD','ArrowLeft','ArrowRight','Space','KeyJ','KeyK']);
+  let jump=false, mode, game=create(crew[0]), last=0, accumulator=0;
+  function create(spec) { return new Game(spec,name=>sound.play(name)); }
+  function show(next) {
+    mode=next;
+    accumulator=0;
+    keys.clear();
+    jump=false;
+    drawMenu(overlay,mode,game);
+    if(mode==='playing' && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }
+  function toggle() {
+    sound.unlock();
+    const muted=sound.toggle();
+    mute.textContent=muted?'Audio off':'Audio on';
+    mute.setAttribute('aria-pressed',String(muted));
+  }
+  function activate(action) {
+    sound.unlock();
+    if(action.startsWith('pilot-')) {
+      game=create(crew[Number(action.slice(6))]);
+      show('playing');
+    } else if(action==='resume') show('playing');
+    else if(action==='retry' || action==='new') {
+      game.reset(action==='retry');
+      show('playing');
+    } else show(action);
+  }
+  overlay.addEventListener('click',event=>{
+    const action=event.target.closest('button')?.dataset.action;
+    if(action) activate(action);
+  });
+  mute.addEventListener('click',toggle);
+  window.addEventListener('keydown',event=>{
+    const key=event.code;
+    if(mode==='playing' && gameplayKeys.has(key)) {
+      event.preventDefault();
+      keys.add(key);
+      if(key==='Space' && !event.repeat) jump=true;
+    }
+    if(event.repeat) return;
+    if(key==='KeyM') toggle();
+    if(key==='Escape' && ['playing','paused'].includes(mode)) show(mode==='playing'?'paused':'playing');
+    if(key==='KeyR' && ['playing','paused','gameover','victory'].includes(mode))
+      activate(mode==='victory'?'new':'retry');
+  });
+  window.addEventListener('keyup',event=>keys.delete(event.code));
+  const suspend=()=>{
+    keys.clear();
+    if(mode==='playing') show('paused');
+  };
+  window.addEventListener('blur',suspend);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden) suspend();});
+  function frame(now) {
+    const dt=Math.min(.1,(now-last)/1000);
+    last=now;
+    if(mode==='playing' || mode==='dying') {
+      accumulator+=dt;
+      while(accumulator>=STEP) {
+        accumulator-=STEP;
+        game.update({
+          left:keys.has('KeyA')||keys.has('ArrowLeft'),right:keys.has('KeyD')||keys.has('ArrowRight'),
+          jump,fire:keys.has('KeyJ'),melee:keys.has('KeyK')
+        },STEP);
+        jump=false;
+        if(game.state!==mode) { show(game.state); break; }
+      }
+      sound.tick();
+    }
+    render(ctx,game,now/1000,['title','controls','select'].includes(mode));
+    requestAnimationFrame(frame);
+  }
+  show('title');
+  requestAnimationFrame(frame);
+}
+
+return {};
+})();
+})();</script>
+</body>
+</html>
